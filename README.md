@@ -258,9 +258,11 @@ Example tool input:
 }
 ```
 
-- **`url` is optional.** With it, the tool navigates the persistent CDP page,
-  invalidating snapshot refs. Without it, extraction reads the current page
-  without navigating or changing snapshot markers. A page must already be open.
+- **`url` is optional.** Omit it to read the current open page without
+  navigating or changing snapshot refs. Supplying a URL navigates the same
+  persistent page, which can discard unfinished form input. It invalidates
+  snapshot refs even if navigation fails. If plain page content is enough
+  and the current page must stay open, use `lightpanda_fetch`.
 - **`waitForSelector` is optional.** It waits up to the configured operation
   timeout before reading JS-populated content; otherwise extraction reads the
   DOM available after page readiness. Cancellation reaches navigation, readiness
