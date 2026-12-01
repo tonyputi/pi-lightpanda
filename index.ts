@@ -105,13 +105,13 @@ function formatSnapshot(refs: SnapshotRef[], pageText: string, maxBytes: number)
  * Runs inside the page via page.evaluate(fn, maxRefs, maxBytes).
  * Self-contained (no closures) so puppeteer can serialize it.
  */
-function collectSnapshot(maxRefs: number, maxBytes: number): { refs: SnapshotRef[]; text: string } {
+function collectSnapshot(maxRefs: number, maxBytes: number): { refs: Omit<SnapshotRef, "ref">[]; text: string } {
 	const els = document.querySelectorAll('a, button, input, select, textarea, [role="button"], [onclick]');
 	// Stable markers avoid ambiguous classes/IDs and do not shift when siblings move.
 	const attribute = "data-pi-lightpanda-ref";
 	for (const old of document.querySelectorAll(`[${attribute}]`)) old.removeAttribute(attribute);
 	const generation = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-	const refs: SnapshotRef[] = [];
+	const refs: Omit<SnapshotRef, "ref">[] = [];
 	for (const el of els) {
 		if (refs.length >= maxRefs) break;
 		if (!(el instanceof Element)) continue;
@@ -124,11 +124,9 @@ function collectSnapshot(maxRefs: number, maxBytes: number): { refs: SnapshotRef
 			.trim()
 			.replace(/\s+/g, " ")
 			.slice(0, 120);
-		const ref = `e${refs.length + 1}`;
-		const token = `${generation}-${ref}`;
+		const token = `${generation}-e${refs.length + 1}`;
 		el.setAttribute(attribute, token);
 		refs.push({
-			ref,
 			tag,
 			text,
 			selector: `[${attribute}="${token}"]`,
@@ -300,6 +298,7 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 
 	// ref -> selector map from the last snapshot (per session, in memory).
 	let refMap = new Map<string, string>();
+	let lastRefId = 0n;
 	let lifecycle = new AbortController();
 	let startupUpdateCheckStarted = false;
 	const operationSignal = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, lifecycle.signal]) : lifecycle.signal;
@@ -373,7 +372,9 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 			if ("error" in held) return errorResult(held.error);
 			try {
 				const data = await held.page.evaluate(collectSnapshot, cfg.maxRefs, cfg.maxBytes);
-				const refs = Array.isArray(data.refs) ? data.refs.slice(0, cfg.maxRefs) : [];
+				const refs = Array.isArray(data.refs)
+					? data.refs.slice(0, cfg.maxRefs).map((r) => ({ ...r, ref: `e${++lastRefId}` }))
+					: [];
 				refMap = new Map(refs.map((r) => [r.ref, r.selector]));
 				return textResult(`page: ${held.page.url()}\n${formatSnapshot(refs, String(data.text ?? ""), cfg.maxBytes)}`);
 			} catch (err) {
