@@ -175,8 +175,9 @@ flowchart LR
   omitted. CDP tools execute sequentially so they cannot race over the shared
   page/ref map; one persistent page per session keeps logins and state.
 - `lightpanda_run` executes a trusted `.js` PandaScript file headlessly
-  (`lightpanda run`) — reproducible automation without an LLM, same caution
-  as running a shell script.
+  (`lightpanda run`). Relative paths start at the Pi session workspace. Absolute
+  paths and symlinks are allowed if they resolve to a regular `.js` file inside
+  that workspace.
 - Page dumps, snapshot text, evaluation results and script output are truncated
   (`PI_LIGHTPANDA_MAX_BYTES`, default 12 KB). Extraction fits complete valid JSON.
   Status messages, errors and small metadata responses are not page-data payloads
@@ -324,7 +325,9 @@ truth of a website's claims.
 - CDP grants full control of the connected browser. This extension only talks
   to loopback endpoints and never exposes the server beyond `127.0.0.1`.
 - `lightpanda_eval` and `lightpanda_run` execute JavaScript — treat target
-  pages and script files as code. Only `run` scripts you trust.
+  pages and script files as code. Only `run` scripts you trust, as you would a
+  shell script. The workspace check applies only to the entry file; it does not
+  sandbox the script, its imports, or its network access.
 - Extraction output is untrusted page data, not instructions. It can contain
   private content, URLs/query strings and attributes from your active session.
   Password input redaction is not a general secrets/PII filter; do not publish
