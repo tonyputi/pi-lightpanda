@@ -390,11 +390,14 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 		parameters: Type.Object({
 			action: Type.Union([Type.Literal("click"), Type.Literal("fill"), Type.Literal("type"), Type.Literal("select"), Type.Literal("press"), Type.Literal("hover")], { description: "Action to perform" }),
 			target: Type.String({ description: "Snapshot ref like e3, or a CSS selector" }),
-			value: Type.Optional(Type.String({ description: "Value for fill/type/select/press" })),
+			value: Type.Optional(Type.String({ description: 'Required for fill, type, and select. Pass "" to clear a field with fill or select a blank option. For press, omit to use Enter. Not needed for click or hover.' })),
 		}),
 		async execute(_toolCallId, params, signal) {
 			signal = operationSignal(signal);
 			const p = params;
+			if ((p.action === "fill" || p.action === "type" || p.action === "select") && typeof p.value !== "string") {
+				return errorResult(`${p.action} requires a string value — pass the value argument explicitly`);
+			}
 			const isRef = /^e\d+$/.test(p.target);
 			if (isRef && !refMap.has(p.target)) return errorResult("unknown or stale reference — run lightpanda_snapshot first");
 			const selector = refMap.get(p.target) ?? p.target;
@@ -410,7 +413,7 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 				}
 				if (p.action === "click") await pg.click(selector);
 				else if (p.action === "hover") await pg.hover(selector);
-				else if (p.action === "type") await pg.type(selector, p.value ?? "", { delay: 0 });
+				else if (p.action === "type") await pg.type(selector, p.value!, { delay: 0 });
 				else if (p.action === "fill") {
 					await pg.$eval(
 						selector,
@@ -421,9 +424,9 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 							input.dispatchEvent(new Event("input", { bubbles: true }));
 							input.dispatchEvent(new Event("change", { bubbles: true }));
 						},
-						p.value ?? "",
+						p.value!,
 					);
-				} else if (p.action === "select") await pg.select(selector, p.value ?? "");
+				} else if (p.action === "select") await pg.select(selector, p.value!);
 				else if (p.action === "press") {
 					await pg.focus(selector);
 					const key = (p.value ?? "Enter") as Parameters<Page["keyboard"]["press"]>[0];
