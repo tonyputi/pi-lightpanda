@@ -1,5 +1,8 @@
-/** Exercise complete tool paths against small fake processes/CDP objects. No network. */
+/** Exercise complete tool paths with offline fixtures. */
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import puppeteer from "puppeteer-core";
@@ -94,6 +97,70 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 	} finally { await first.shutdown(); await second.shutdown(); }
 	assert.equal(closed, 2);
 });
+
+await test("status and start distinguish an incompatible HTTP service from external CDP", async (t) => temporary(async (directory) => {
+	const bin = join(directory, "lightpanda");
+	const marker = join(directory, "serve-invoked");
+	nodeBinary(bin, `if (process.argv[2] === 'serve') require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
+else console.log('fixture-version');`);
+	const cases = [
+		{ name: "plain text", status: 200, body: "not CDP" },
+		{ name: "missing Browser", status: 200, body: '{}' },
+		{ name: "blank Browser", status: 200, body: '{"Browser":"  "}' },
+		{ name: "non-string Browser", status: 200, body: '{"Browser":42}' },
+		{ name: "404", status: 404, body: '{"Browser":"fixture/1.0"}' },
+		{ name: "valid metadata", status: 200, body: '{"Browser":"fixture/1.0"}', compatible: true },
+	];
+	let response = cases[0];
+	const server = createServer((req, res) => {
+		assert.equal(req.url, "/json/version");
+		res.writeHead(response.status, { "content-type": response.name === "plain text" ? "text/plain" : "application/json" });
+		res.end(response.body);
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const endpoint = `127.0.0.1:${address.port}`;
+	try {
+		await withEnv({ PI_LIGHTPANDA_BIN: bin, PI_LIGHTPANDA_HOST: "127.0.0.1", PI_LIGHTPANDA_PORT: String(address.port) }, async () => {
+			for (const fixture of cases) await t.test(fixture.name, async () => {
+				response = fixture;
+				rmSync(marker, { force: true });
+				const pi = harness();
+				const ui = fakeUi();
+				const command = (args: string) => pi.commands.get("lightpanda")!.handler(args, { hasUI: false, ui: ui.ui });
+				try {
+					const status = await pi.call("status");
+					await command("start");
+					const start = ui.notifications.at(-1)!;
+					assert.ok(status.includes(`server: ${endpoint}`));
+					assert.ok(start.message.includes(endpoint));
+					if (fixture.compatible) {
+						assert.match(status, /up \(fixture\/1\.0\) \(external\)/);
+						assert.match(start.message, /already running/);
+						assert.equal(start.type, "info");
+					} else {
+						assert.doesNotMatch(status, / — up\b/);
+						assert.match(status, /not a compatible CDP endpoint/);
+						assert.match(start.message, /not a compatible CDP endpoint.*check the configured port/);
+						assert.equal(start.type, "error");
+					}
+					await command("stop");
+					assert.match(ui.notifications.at(-1)!.message, /no managed server to stop/);
+				} finally { await pi.shutdown(); }
+				assert.equal(existsSync(marker), false, "start must not invoke serve");
+				const after = await fetch(`http://${endpoint}/json/version`);
+				assert.equal(after.status, fixture.status);
+				assert.equal(await after.text(), fixture.body, "stop and shutdown left the service alone");
+			});
+		});
+	} finally {
+		const closed = once(server, "close");
+		server.close();
+		await closed;
+	}
+}));
 
 await test("commands/status handle misconfiguration, headless setup/update, and unknown subcommands", async (t) => temporary(async (directory) => {
 	t.mock.method(globalThis, "fetch", async () => Response.json({ Browser: "external fixture" }));

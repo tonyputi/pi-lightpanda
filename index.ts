@@ -226,6 +226,7 @@ async function restartAfterUpdate(ui: WizardUI, runtime: {
 	external: boolean;
 	restart(): Promise<{ error?: string }>;
 }, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return;
 	if (!runtime.managed) {
 		if (runtime.external) ui.notify("lightpanda: external CDP server left running; restart it manually if it uses the updated binary.", "warning");
 		return;
@@ -257,7 +258,7 @@ async function runUpdateCommand(ctx: ExtensionCommandContext, cfg: LightpandaCon
 			ui.notify(`lightpanda: binary updated to ${result.version} at ${result.target}.`, "info");
 			await restartAfterUpdate(ui, {
 				managed: session.managed,
-				external: !session.managed && (await probeServer(cfg, signal)).ok,
+				external: !session.managed && (await probeServer(cfg, signal)).state === "ready",
 				restart: async () => {
 					invalidateRefs();
 					await session.closePage();
@@ -584,6 +585,8 @@ async function statusText(config: LightpandaConfig, session: BrowserSession): Pr
 	const check = await binaryUsable(bin);
 	const version = check.usable ? check.version || "unknown version" : null;
 	const probe = await probeServer(config);
+	const serverStatus = probe.state === "ready" ? `up (${probe.version})${session.managed ? " (managed)" : " (external)"}`
+		: probe.state === "incompatible" ? "answered but is not a compatible CDP endpoint" : "down";
 	let pageLine = "page: —";
 	try {
 		const url = session.pageUrl();
@@ -593,7 +596,7 @@ async function statusText(config: LightpandaConfig, session: BrowserSession): Pr
 	}
 	return [
 		`binary: ${bin}${version ? ` (${version})` : " (not found — run /lightpanda setup)"}`,
-		`server: ${config.host}:${config.port} — ${probe.ok ? `up${probe.version ? ` (${probe.version})` : ""}${session.managed ? " (managed)" : " (external)"}` : "down"}`,
+		`server: ${config.host}:${config.port} — ${serverStatus}`,
 		pageLine,
 		"note: partial Web API coverage, no screenshots — use Chromium-backed tools for complex sites",
 	].join("\n");
