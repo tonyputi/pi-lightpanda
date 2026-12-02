@@ -15,16 +15,26 @@ export function endpointUrl(config: BrowserConfig, protocol: "ws" | "http" = "ws
 	return `${protocol}://${host}:${config.port}`;
 }
 
-export async function probeServer(config: BrowserConfig, parentSignal?: AbortSignal): Promise<{ ok: boolean; version?: string }> {
+type ServerProbe = { state: "ready"; version: string } | { state: "incompatible" | "unavailable" };
+
+export async function probeServer(config: BrowserConfig, parentSignal?: AbortSignal): Promise<ServerProbe> {
+	const timeout = AbortSignal.timeout(3000);
+	const signal = parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout;
+	let res: Response;
 	try {
-		const timeout = AbortSignal.timeout(3000);
-		const res = await fetch(`${endpointUrl(config, "http")}/json/version`, { signal: parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout });
-		if (!res.ok) return { ok: false };
-		const data = (await res.json().catch(() => null)) as { Browser?: unknown } | null;
-		return { ok: true, version: typeof data?.Browser === "string" ? data.Browser : undefined };
+		res = await fetch(`${endpointUrl(config, "http")}/json/version`, { signal, redirect: "manual" });
 	} catch {
-		return { ok: false };
+		return { state: "unavailable" };
 	}
+	if (!res.ok) {
+		void res.body?.cancel().catch(() => {});
+		return { state: "incompatible" };
+	}
+	const data: unknown = await res.json().catch(() => null);
+	if (data && typeof data === "object" && "Browser" in data && typeof data.Browser === "string" && data.Browser.trim()) {
+		return { state: "ready", version: data.Browser };
+	}
+	return { state: "incompatible" };
 }
 
 /** Own resources per extension instance, never across sessions or harnesses. */
@@ -35,7 +45,7 @@ export function createBrowserSession() {
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signal = parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout;
 		while (!signal.aborted) {
-			if ((await probeServer(config, signal)).ok && !signal.aborted) return true;
+			if ((await probeServer(config, signal)).state === "ready" && !signal.aborted) return true;
 			await delay(100, undefined, { signal }).catch(() => {});
 		}
 		return false;
@@ -57,10 +67,13 @@ export function createBrowserSession() {
 		if (signal?.aborted) return { error: "server startup cancelled" };
 		const existing = await probeServer(config, signal);
 		if (signal?.aborted) return { error: "server startup cancelled" };
-		if (existing.ok) return { reused: true };
+		if (existing.state === "ready") return { reused: true };
+		if (existing.state === "incompatible") {
+			return { error: `${config.host}:${config.port} answered but is not a compatible CDP endpoint — check the configured port` };
+		}
 		if (serverChild) {
 			if (await waitForServer(config, Math.min(config.timeoutMs, 5000), signal)) return { reused: false };
-			return { error: `the managed lightpanda server on port ${config.port} is not responding` };
+			return { error: signal?.aborted ? "server startup cancelled" : `the managed lightpanda server on port ${config.port} is not responding` };
 		}
 		const bin = resolveBin();
 		let child: ChildProcess;
@@ -90,7 +103,7 @@ export function createBrowserSession() {
 		const startupSignal = signal ? AbortSignal.any([signal, exited.signal]) : exited.signal;
 		const startupTimeoutMs = Math.min(config.timeoutMs, 15_000);
 		if (await waitForServer(config, startupTimeoutMs, startupSignal)) return { reused: false };
-		const error = failure ?? (signal?.aborted ? "server startup cancelled" : `"${bin} serve" did not answer on ${config.host}:${config.port} within ${startupTimeoutMs}ms`);
+		const error = failure ?? (signal?.aborted ? "server startup cancelled" : `"${bin} serve" did not become ready on ${config.host}:${config.port} within ${startupTimeoutMs}ms`);
 		if (serverChild === child) await stopManagedServer();
 		return { error };
 	}

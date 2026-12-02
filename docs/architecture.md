@@ -23,9 +23,10 @@ requests also share a single startup promise as a defensive measure.
 
 ```mermaid
 flowchart TD
-    Request[First CDP request] --> Probe{Loopback server reachable?}
-    Probe -->|Yes| Reuse[Reuse server without taking ownership]
-    Probe -->|No| Spawn[Spawn managed Lightpanda child]
+    Request[First CDP request] --> Probe{Loopback CDP discovery response?}
+    Probe -->|Compatible| Reuse[Reuse server without taking ownership]
+    Probe -->|Incompatible| Conflict[Report port conflict without spawning]
+    Probe -->|No response| Spawn[Spawn managed Lightpanda child]
     Spawn --> Ready{Ready within bounded timeout?}
     Ready -->|No| Cleanup[Stop managed child and return error]
     Ready -->|Yes| Connect[Connect with puppeteer-core]
@@ -38,6 +39,11 @@ flowchart TD
     Owned -->|Yes| Terminate[SIGTERM then SIGKILL if needed]
     Owned -->|No| Leave[Leave external server running]
 ```
+
+Discovery requires a successful HTTP response with a JSON object containing a
+nonblank `Browser` string. This checks format, not server identity. After starting
+a managed child, the session polls through transient non-ready responses until
+the startup deadline.
 
 Cancellation is checked before publishing newly opened resources. A connection
 that finishes after shutdown is closed rather than resurrecting an ended

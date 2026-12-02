@@ -204,10 +204,14 @@ await test("setup verifies and installs a binary, and a late abort cannot replac
 }));
 
 const config = { host: "127.0.0.1", port: 65530, timeoutMs: 1500, maxBytes: 12000, maxRefs: 50 };
+async function refuseConnection(): Promise<never> {
+	throw new TypeError("fetch failed", { cause: new Error("ECONNREFUSED") });
+}
+
 await test("missing/non-executable/early-exit servers return errors instead of crashing Pi", async () => temporary(async (directory) => {
 	const server = createBrowserSession();
 	const savedFetch = globalThis.fetch;
-	globalThis.fetch = async () => new Response("", { status: 404 });
+	globalThis.fetch = refuseConnection;
 	try {
 		const notExecutable = join(directory, "not-executable");
 		writeFileSync(notExecutable, "not executable", { mode: 0o644 });
@@ -233,7 +237,8 @@ await test("readiness timeout terminates the unresponsive managed child", async 
 	const path = join(directory, "server");
 	nodeBinary(path, "setInterval(() => {}, 1000)");
 	const savedFetch = globalThis.fetch;
-	globalThis.fetch = async () => new Response("", { status: 404 });
+	let probes = 0;
+	globalThis.fetch = async () => probes++ === 0 ? refuseConnection() : new Response("not ready");
 	try {
 		await withEnv({ PI_LIGHTPANDA_BIN: path }, async () => {
 			const result = await server.ensureServer({ ...config, timeoutMs: 150 });
@@ -252,7 +257,11 @@ await test("concurrent starts share one child and shutdown escalates if it ignor
 	const count = join(directory, "starts");
 	nodeBinary(path, `process.on('SIGTERM', () => {}); require('node:fs').appendFileSync(${JSON.stringify(count)}, 'start\\n'); setInterval(() => {}, 1000);`);
 	const savedFetch = globalThis.fetch;
-	globalThis.fetch = async () => existsSync(count) ? Response.json({ Browser: "fake-browser" }) : new Response("", { status: 404 });
+	let probesAfterSpawn = 0;
+	globalThis.fetch = async () => {
+		if (!existsSync(count)) return refuseConnection();
+		return probesAfterSpawn++ === 0 ? new Response("", { status: 404 }) : Response.json({ Browser: "fake-browser" });
+	};
 	try {
 		await withEnv({ PI_LIGHTPANDA_BIN: path }, async () => {
 			const results = await Promise.all([server.ensureServer(config), server.ensureServer(config)]);
@@ -267,11 +276,22 @@ await test("concurrent starts share one child and shutdown escalates if it ignor
 	}
 }));
 
+await test("cancellation wins over a conflict found during discovery", async (t) => {
+	const server = createBrowserSession();
+	const controller = new AbortController();
+	t.mock.method(globalThis, "fetch", async () => {
+		controller.abort();
+		return new Response(null, { status: 404 });
+	});
+	assert.deepEqual(await server.ensureServer(config, controller.signal), { error: "server startup cancelled" });
+	assert.equal(server.managed, false);
+});
+
 await test("session shutdown cancels a pending server startup", async () => temporary(async (directory) => {
 	const path = join(directory, "server");
 	nodeBinary(path, "setInterval(() => {}, 1000)");
 	const savedFetch = globalThis.fetch;
-	globalThis.fetch = async () => new Response("", { status: 404 });
+	globalThis.fetch = refuseConnection;
 	try {
 		await withEnv({ PI_LIGHTPANDA_BIN: path }, async () => {
 			const pi = harness();
