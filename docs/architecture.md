@@ -45,9 +45,10 @@ session. Cleanup is idempotent. A binary update never restarts an external
 server and asks before discarding a managed browser's page/cookies.
 
 Refs point to unique temporary DOM markers rather than potentially duplicated
-IDs/classes. Navigation, actions (including failed actions), arbitrary evaluation,
-stop and restart invalidate the ref map. Reading known fields without navigation
-does not invalidate refs.
+IDs/classes. A new snapshot, navigation, actions (including failed actions),
+arbitrary evaluation, stop and restart invalidate the ref map. Public ref IDs
+increase within each extension instance even when the map is cleared. Reading
+known fields without navigation does not invalidate refs.
 
 ## Extraction: bounded does not mean broken JSON
 

@@ -37,13 +37,18 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		createBrowserContext: async () => {
 			contexts++;
 			let gone = false;
+			let nextTarget = "#cancel";
 			const page = {
 				isClosed: () => gone,
 				setDefaultTimeout: () => {},
 				goto: async () => {}, waitForFunction: async () => {},
 				title: async () => "Fixture", url: () => "https://fixture.test/",
 				evaluate: async (expression: unknown) => {
-					if (typeof expression === "function") return { refs: [{ ref: "e1", selector: "#field", tag: "input", text: "Field" }], text: "Fixture body" };
+					if (typeof expression === "function") {
+						const selector = nextTarget;
+						nextTarget = "#confirm";
+						return { refs: [{ selector, tag: "button", text: selector === "#cancel" ? "Cancel" : "Confirm" }], text: "Fixture body" };
+					}
 					if (expression === "closed") throw new Error("Target closed");
 					return expression === "object" ? { value: 42 } : "observed value";
 				},
@@ -51,7 +56,7 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 				$eval: async (_selector: string, fn: (el: unknown, value: string) => void, value: string) => fn({
 					focus: () => {}, value: "", dispatchEvent: (event: Event) => calls.push(event.type),
 				}, value),
-				click: async () => { calls.push("click"); }, hover: async () => { calls.push("hover"); },
+				click: async (selector: string) => { calls.push(`click ${selector}`); }, hover: async () => { calls.push("hover"); },
 				type: async () => { calls.push("type"); }, select: async () => { calls.push("select"); },
 				focus: async () => { calls.push("focus"); }, keyboard: { press: async () => { calls.push("press"); } },
 			};
@@ -65,11 +70,19 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		await first.call("navigate", { url: "https://fixture.test/" });
 		await second.call("navigate", { url: "https://fixture.test/" });
 		assert.equal(contexts, 2, "each extension owns a separate context/page");
-		assert.match(await first.call("snapshot"), /\[e1\].*Fixture body/s);
-		await first.call("act", { action: "click", target: "e1" });
-		assert.equal((await first.tools.get("lightpanda_act")!.execute("stale", { action: "click", target: "e1" })).isError, true);
+		const snapshot = await first.call("snapshot");
+		assert.match(snapshot, /Fixture body/);
+		const oldRef = snapshot.match(/^\[(e\d+)\] button "Cancel"/m)?.[1];
+		const newRef = (await first.call("snapshot")).match(/^\[(e\d+)\] button "Confirm"/m)?.[1];
+		assert.ok(oldRef && newRef);
+		const act = first.tools.get("lightpanda_act")!;
+		const stale = await act.execute("stale snapshot", { action: "click", target: oldRef });
+		assert.deepEqual([stale.isError, calls], [true, []], "a ref from the replaced snapshot must fail without clicking");
+		await first.call("act", { action: "click", target: newRef });
+		assert.deepEqual(calls, ["click #confirm"]);
+		assert.equal((await act.execute("stale after action", { action: "click", target: newRef })).isError, true);
 		for (const action of ["hover", "type", "fill", "select", "press"]) await first.call("act", { action, target: "#field", value: "value" });
-		assert.deepEqual(calls, ["click", "hover", "type", "input", "change", "select", "focus", "press"]);
+		assert.deepEqual(calls, ["click #confirm", "hover", "type", "input", "change", "select", "focus", "press"]);
 		assert.equal(await first.call("eval", { expression: "object" }), '{"value":42}');
 		assert.equal((await first.tools.get("lightpanda_eval")!.execute("long", { expression: "x".repeat(4001) })).isError, true);
 		assert.equal((await first.tools.get("lightpanda_act")!.execute("empty", { action: "click", target: " " })).isError, true);

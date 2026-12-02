@@ -169,9 +169,10 @@ flowchart LR
 - Snapshot refs (`e1`, `e2`, …) map to unique, temporary DOM attributes, not
   ambiguous IDs/classes. Identical buttons remain distinct, and DOM reordering
   does not move a marker to another element. A new snapshot removes old markers.
-  Refs expire after navigation, actions (including failed ones), `lightpanda_eval`,
-  stop or restart; stale or duplicated targets fail safely. Password input values
-  are omitted. CDP tools execute sequentially so they cannot race over the shared
+  Refs expire on the next snapshot, navigation, actions (including failed ones),
+  `lightpanda_eval`, stop or restart. Ref IDs are not reused within an extension
+  instance; stale or duplicated targets fail safely. Password input values are
+  omitted. CDP tools execute sequentially so they cannot race over the shared
   page/ref map; one persistent page per session keeps logins and state.
 - `lightpanda_run` executes a trusted `.js` PandaScript file headlessly
   (`lightpanda run`) — reproducible automation without an LLM, same caution
