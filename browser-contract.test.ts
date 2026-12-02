@@ -109,11 +109,19 @@ else console.log('fixture-version');`);
 		{ name: "blank Browser", status: 200, body: '{"Browser":"  "}' },
 		{ name: "non-string Browser", status: 200, body: '{"Browser":42}' },
 		{ name: "404", status: 404, body: '{"Browser":"fixture/1.0"}' },
+		{ name: "redirect", status: 302, body: "", location: "/redirected" },
 		{ name: "valid metadata", status: 200, body: '{"Browser":"fixture/1.0"}', compatible: true },
 	];
 	let response = cases[0];
+	let redirected = 0;
 	const server = createServer((req, res) => {
+		if (req.url === "/redirected") {
+			redirected++;
+			res.writeHead(200, { "content-type": "application/json" }).end('{"Browser":"fixture/1.0"}');
+			return;
+		}
 		assert.equal(req.url, "/json/version");
+		if (response.location) res.setHeader("location", response.location);
 		res.writeHead(response.status, { "content-type": response.name === "plain text" ? "text/plain" : "application/json" });
 		res.end(response.body);
 	});
@@ -150,9 +158,10 @@ else console.log('fixture-version');`);
 					assert.match(ui.notifications.at(-1)!.message, /no managed server to stop/);
 				} finally { await pi.shutdown(); }
 				assert.equal(existsSync(marker), false, "start must not invoke serve");
-				const after = await fetch(`http://${endpoint}/json/version`);
+				const after = await fetch(`http://${endpoint}/json/version`, { redirect: "manual" });
 				assert.equal(after.status, fixture.status);
 				assert.equal(await after.text(), fixture.body, "stop and shutdown left the service alone");
+				assert.equal(redirected, 0, "loopback discovery never follows a redirect");
 			});
 		});
 	} finally {
