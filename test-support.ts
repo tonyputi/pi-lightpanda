@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentToolUpdateCallback, ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import extension from "./index.ts";
 import type { ExtractionOutput } from "./extract.ts";
 import type { WizardUI } from "./setup.ts";
@@ -72,20 +72,23 @@ interface Tool {
 	outputSchema?: TSchema;
 	executionMode?: string;
 	annotations?: { readOnlyHint?: boolean };
-	execute(id: string, params: unknown, signal?: AbortSignal): Promise<ToolResult>;
+	execute(id: string, params: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback<unknown>, ctx?: Pick<ExtensionToolContext, "cwd">): Promise<ToolResult>;
 }
 type Context = { hasUI: boolean; ui: WizardUI };
 type Handler = (event: unknown, ctx: Context) => unknown;
 
-export function harness() {
+export function harness(cwd = process.cwd()) {
 	const tools = new Map<string, Tool>();
 	const events = new Map<string, Handler>();
 	const commands = new Map<string, { handler(args: string, ctx: Context): Promise<void> }>();
-	const ctx = { hasUI: true, ui: fakeUi().ui };
+	const ctx = { hasUI: true, ui: fakeUi().ui, cwd };
 	// This is intentionally a partial host: only registration/lifecycle are
 	// mocked. Registered execute functions run unchanged, including validation.
 	extension({
-		registerTool: (tool: Tool) => tools.set(tool.name, tool),
+		registerTool: (tool: Tool) => tools.set(tool.name, {
+			...tool,
+			execute: (id, params, signal, onUpdate) => tool.execute(id, params, signal, onUpdate, ctx),
+		}),
 		registerCommand: (name: string, command: { handler(args: string, ctx: Context): Promise<void> }) => commands.set(name, command),
 		on: (name: string, handler: Handler) => events.set(name, handler),
 	} as unknown as ExtensionAPI);

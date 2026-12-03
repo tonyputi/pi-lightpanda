@@ -1,24 +1,22 @@
 /** Exercise complete tool paths with offline fixtures. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import puppeteer from "puppeteer-core";
 import { fakeUi, harness, nodeBinary, temporary, withEnv } from "./test-support.ts";
 
-await test("CLI tools return output, reject unsafe inputs, and report process errors/cancellation", async () => temporary(async (directory) => {
+await test("CLI tools return output and report process errors/cancellation", async () => temporary(async (directory) => {
 	const bin = join(directory, "lightpanda");
+	writeFileSync(join(directory, "trusted.js"), "");
 	await withEnv({ PI_LIGHTPANDA_BIN: bin }, async () => {
-		const pi = harness();
+		const pi = harness(directory);
 		try {
 			nodeBinary(bin, "console.log('fixture output')");
 			assert.match(await pi.call("run", { script: "trusted.js" }), /fixture output/);
 			assert.match(await pi.call("fetch", { url: "https://fixture.test/" }), /fixture output/);
-			for (const script of ["../escape.js", "invalid.txt"]) {
-				assert.equal((await pi.tools.get("lightpanda_run")!.execute("invalid", { script })).isError, true);
-			}
 			nodeBinary(bin, "console.error('fixture failure'); process.exit(7)");
 			for (const [name, params] of [["run", { script: "trusted.js" }], ["fetch", { url: "https://fixture.test/" }]] as const) {
 				const failure = await pi.tools.get(`lightpanda_${name}`)!.execute("error", params);
@@ -27,6 +25,64 @@ await test("CLI tools return output, reject unsafe inputs, and report process er
 			}
 			const signal = AbortSignal.abort();
 			assert.equal((await pi.tools.get("lightpanda_fetch")!.execute("cancel", { url: "https://fixture.test/" }, signal)).isError, true);
+			const cancelled = await pi.tools.get("lightpanda_run")!.execute("cancel", { script: "trusted.js" }, signal);
+			assert.equal(cancelled.isError, true);
+			assert.match(cancelled.content[0].text!, /aborted/i);
+		} finally { await pi.shutdown(); }
+	});
+}));
+
+await test("run selects a canonical .js entry inside the Pi workspace", async (t) => temporary(async (directory) => {
+	const bin = join(directory, "lightpanda");
+	const workspace = join(directory, "workspace");
+	const cwd = join(directory, "session");
+	const sibling = join(directory, "workspace-sibling");
+	mkdirSync(workspace);
+	mkdirSync(sibling);
+	symlinkSync(workspace, cwd);
+	const spaced = join(workspace, "my script.js");
+	const dotted = join(workspace, "report..final.js");
+	const outside = join(directory, "outside.js");
+	const prefixed = join(sibling, "outside.js");
+	const textFile = join(workspace, "script.txt");
+	for (const file of [spaced, dotted, outside, prefixed, textFile]) writeFileSync(file, "");
+	mkdirSync(join(workspace, "directory.js"));
+	symlinkSync(spaced, join(workspace, "inside.js"));
+	symlinkSync(outside, join(workspace, "outside.js"));
+	symlinkSync(textFile, join(workspace, "wrong-extension.js"));
+
+	await withEnv({ PI_LIGHTPANDA_BIN: bin }, async () => {
+		const pi = harness(cwd);
+		const originalCwd = process.cwd();
+		assert.notEqual(realpathSync(cwd), realpathSync(originalCwd));
+		try {
+			nodeBinary(bin, "console.log(JSON.stringify(process.argv.slice(2)))");
+			for (const [script, target] of [
+				["my script.js", spaced], ["report..final.js", dotted],
+				[spaced, spaced], ["inside.js", spaced],
+			]) {
+				await t.test(`accepts ${script}`, async () => {
+					assert.deepEqual(JSON.parse(await pi.call("run", { script })), ["run", realpathSync(target)]);
+				});
+			}
+
+			const invoked = join(directory, "invoked");
+			nodeBinary(bin, `require("node:fs").writeFileSync(${JSON.stringify(invoked)}, "")`);
+			for (const [script, reason] of [
+				[outside, /outside.*workspace/i], ["../outside.js", /outside.*workspace/i],
+				[prefixed, /outside.*workspace/i], ["outside.js", /outside.*workspace/i],
+				["missing.js", /cannot resolve.*missing\.js/i], ["directory.js", /regular file/i],
+				["script.txt", /non-\.js/i], ["wrong-extension.js", /non-\.js/i],
+			] as const) {
+				await t.test(`rejects ${script}`, async () => {
+					rmSync(invoked, { force: true });
+					const result = await pi.tools.get("lightpanda_run")!.execute("invalid", { script });
+					assert.equal(existsSync(invoked), false, "invalid input must not invoke Lightpanda");
+					assert.equal(result.isError, true);
+					assert.match(result.content[0].text!, reason);
+				});
+			}
+			assert.equal(process.cwd(), originalCwd);
 		} finally { await pi.shutdown(); }
 	});
 }));

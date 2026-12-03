@@ -6,6 +6,8 @@
  */
 
 import { execFile } from "node:child_process";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { Page } from "puppeteer-core";
 import { createBrowserSession, probeServer, type BrowserConfig, type BrowserSession } from "./browser.ts";
@@ -517,13 +519,24 @@ export default function piLightpanda(pi: ExtensionAPI): void {
 		parameters: Type.Object({
 			script: Type.String({ description: "Path to a .js PandaScript file in the workspace" }),
 		}),
-		async execute(_toolCallId, params, signal) {
+		async execute(_toolCallId, { script }, signal, _onUpdate, ctx) {
 			signal = operationSignal(signal);
-			const p = params;
-			if (!p.script.endsWith(".js")) return errorResult("refusing non-.js script (PandaScript files end in .js)");
-			if (p.script.includes("..")) return errorResult("refusing path with ..");
+			if (!script.endsWith(".js")) return errorResult("refusing non-.js script (PandaScript files end in .js)");
+			let entry: string;
+			try {
+				const root = await realpath(ctx.cwd);
+				entry = await realpath(resolve(root, script));
+				const fromRoot = relative(root, entry);
+				if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+					return errorResult(`PandaScript entry "${script}" resolves outside the workspace; choose a .js file inside it`);
+				}
+				if (!entry.endsWith(".js")) return errorResult(`PandaScript entry "${script}" resolves to a non-.js target`);
+				if (!(await stat(entry)).isFile()) return errorResult(`PandaScript entry "${script}" must be a regular file`);
+			} catch (err) {
+				return errorResult(`cannot resolve PandaScript entry "${script}" in the workspace: ${err instanceof Error ? err.message : String(err)}`);
+			}
 			return new Promise<ReturnType<typeof textResult>>((resolve) => {
-				execFile(resolveBin(), ["run", p.script], { timeout: cfg.timeoutMs + 10_000, maxBuffer: 8 * 1024 * 1024, signal }, (err, stdout, stderr) => {
+				execFile(resolveBin(), ["run", entry], { timeout: cfg.timeoutMs + 10_000, maxBuffer: 8 * 1024 * 1024, signal }, (err, stdout, stderr) => {
 					if (err) {
 						resolve(errorResult(`lightpanda run failed: ${(stderr?.toString().trim() || err.message).slice(0, 800)}`));
 						return;
