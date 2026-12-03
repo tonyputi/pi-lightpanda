@@ -1,5 +1,8 @@
-/** Exercise complete tool paths against small fake processes/CDP objects. No network. */
+/** Exercise complete tool paths with offline fixtures. */
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import test from "node:test";
 import puppeteer from "puppeteer-core";
@@ -38,19 +41,24 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		createBrowserContext: async () => {
 			contexts++;
 			let gone = false;
+			let nextTarget = "#cancel";
 			const page = {
 				isClosed: () => gone,
 				setDefaultTimeout: () => {},
 				goto: async () => {}, waitForFunction: async () => {},
 				title: async () => "Fixture", url: () => "https://fixture.test/",
 				evaluate: async (expression: unknown) => {
-					if (typeof expression === "function") return { refs: [{ ref: "e1", selector: "#field", tag: "input", text: "Field" }], text: "Fixture body" };
+					if (typeof expression === "function") {
+						const selector = nextTarget;
+						nextTarget = "#confirm";
+						return { refs: [{ selector, tag: "button", text: selector === "#cancel" ? "Cancel" : "Confirm" }], text: "Fixture body" };
+					}
 					if (expression === "closed") throw new Error("Target closed");
 					return expression === "object" ? { value: 42 } : "observed value";
 				},
 				$$eval: async () => 1,
 				$eval: async (_selector: string, fn: (el: unknown, value: string) => void, value: string) => fn(field, value),
-				click: async () => { calls.push("click"); }, hover: async () => { calls.push("hover"); },
+				click: async (selector: string) => { calls.push(`click ${selector}`); }, hover: async () => { calls.push("hover"); },
 				type: async (_selector: string, value: string) => {
 					calls.push(`type:${value}`);
 					if (value === "fail") throw new Error("fixture action failure");
@@ -80,13 +88,24 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		await first.call("navigate", { url: "https://fixture.test/" });
 		await second.call("navigate", { url: "https://fixture.test/" });
 		assert.equal(contexts, 2, "each extension owns a separate context/page");
-		assert.match(await first.call("snapshot"), /\[e1\].*Fixture body/s);
-		await first.call("act", { action: "click", target: "e1" });
-		assert.equal((await first.tools.get("lightpanda_act")!.execute("stale", { action: "click", target: "e1" })).isError, true);
-		assert.deepEqual(calls.splice(0), ["click"]);
-		await first.call("snapshot");
-		await rejectMissingValues("e1");
-		await first.call("act", { action: "fill", target: "e1", value: "" });
+		const snapshot = await first.call("snapshot");
+		assert.match(snapshot, /Fixture body/);
+		const oldRef = snapshot.match(/^\[(e\d+)\] button "Cancel"/m)?.[1];
+		const newRef = (await first.call("snapshot")).match(/^\[(e\d+)\] button "Confirm"/m)?.[1];
+		assert.ok(oldRef && newRef);
+		const stale = await act.execute("stale snapshot", { action: "click", target: oldRef });
+		assert.deepEqual([stale.isError, calls], [true, []], "a ref from the replaced snapshot must fail without clicking");
+		await first.call("act", { action: "click", target: newRef });
+		assert.deepEqual(calls.splice(0), ["click #confirm"]);
+		assert.equal((await act.execute("stale after action", { action: "click", target: newRef })).isError, true);
+		const latestRef = async () => {
+			const ref = (await first.call("snapshot")).match(/^\[(e\d+)\] button "Confirm"/m)?.[1];
+			assert.ok(ref);
+			return ref;
+		};
+		const fillRef = await latestRef();
+		await rejectMissingValues(fillRef);
+		await first.call("act", { action: "fill", target: fillRef, value: "" });
 		assert.equal(field.value, "");
 		assert.deepEqual(calls.splice(0), ["input", "change"]);
 
@@ -96,11 +115,11 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		for (const action of ["hover", "press"]) await first.call("act", { action, target: "#field" });
 		assert.deepEqual(calls.splice(0), ["type:value", "input", "change", "select:value", "select:", "hover", "focus", "press:Enter"]);
 
-		await first.call("snapshot");
-		const failure = await act.execute("failure", { action: "type", target: "e1", value: "fail" });
+		const failureRef = await latestRef();
+		const failure = await act.execute("failure", { action: "type", target: failureRef, value: "fail" });
 		assert.equal(failure.isError, true);
 		assert.match(failure.content[0].text!, /fixture action failure/);
-		assert.equal((await act.execute("stale-after-failure", { action: "click", target: "e1" })).isError, true);
+		assert.equal((await act.execute("stale-after-failure", { action: "click", target: failureRef })).isError, true);
 		assert.deepEqual(calls, ["type:fail"]);
 		assert.equal(await first.call("eval", { expression: "object" }), '{"value":42}');
 		assert.equal((await first.tools.get("lightpanda_eval")!.execute("long", { expression: "x".repeat(4001) })).isError, true);
@@ -113,6 +132,79 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 	} finally { await first.shutdown(); await second.shutdown(); }
 	assert.equal(closed, 2);
 });
+
+await test("status and start distinguish an incompatible HTTP service from external CDP", async (t) => temporary(async (directory) => {
+	const bin = join(directory, "lightpanda");
+	const marker = join(directory, "serve-invoked");
+	nodeBinary(bin, `if (process.argv[2] === 'serve') require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
+else console.log('fixture-version');`);
+	const cases = [
+		{ name: "plain text", status: 200, body: "not CDP" },
+		{ name: "missing Browser", status: 200, body: '{}' },
+		{ name: "blank Browser", status: 200, body: '{"Browser":"  "}' },
+		{ name: "non-string Browser", status: 200, body: '{"Browser":42}' },
+		{ name: "404", status: 404, body: '{"Browser":"fixture/1.0"}' },
+		{ name: "redirect", status: 302, body: "", location: "/redirected" },
+		{ name: "valid metadata", status: 200, body: '{"Browser":"fixture/1.0"}', compatible: true },
+	];
+	let response = cases[0];
+	let redirected = 0;
+	const server = createServer((req, res) => {
+		if (req.url === "/redirected") {
+			redirected++;
+			res.writeHead(200, { "content-type": "application/json" }).end('{"Browser":"fixture/1.0"}');
+			return;
+		}
+		assert.equal(req.url, "/json/version");
+		if (response.location) res.setHeader("location", response.location);
+		res.writeHead(response.status, { "content-type": response.name === "plain text" ? "text/plain" : "application/json" });
+		res.end(response.body);
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const endpoint = `127.0.0.1:${address.port}`;
+	try {
+		await withEnv({ PI_LIGHTPANDA_BIN: bin, PI_LIGHTPANDA_HOST: "127.0.0.1", PI_LIGHTPANDA_PORT: String(address.port) }, async () => {
+			for (const fixture of cases) await t.test(fixture.name, async () => {
+				response = fixture;
+				rmSync(marker, { force: true });
+				const pi = harness();
+				const ui = fakeUi();
+				const command = (args: string) => pi.commands.get("lightpanda")!.handler(args, { hasUI: false, ui: ui.ui });
+				try {
+					const status = await pi.call("status");
+					await command("start");
+					const start = ui.notifications.at(-1)!;
+					assert.ok(status.includes(`server: ${endpoint}`));
+					assert.ok(start.message.includes(endpoint));
+					if (fixture.compatible) {
+						assert.match(status, /up \(fixture\/1\.0\) \(external\)/);
+						assert.match(start.message, /already running/);
+						assert.equal(start.type, "info");
+					} else {
+						assert.doesNotMatch(status, / — up\b/);
+						assert.match(status, /not a compatible CDP endpoint/);
+						assert.match(start.message, /not a compatible CDP endpoint.*check the configured port/);
+						assert.equal(start.type, "error");
+					}
+					await command("stop");
+					assert.match(ui.notifications.at(-1)!.message, /no managed server to stop/);
+				} finally { await pi.shutdown(); }
+				assert.equal(existsSync(marker), false, "start must not invoke serve");
+				const after = await fetch(`http://${endpoint}/json/version`, { redirect: "manual" });
+				assert.equal(after.status, fixture.status);
+				assert.equal(await after.text(), fixture.body, "stop and shutdown left the service alone");
+				assert.equal(redirected, 0, "loopback discovery never follows a redirect");
+			});
+		});
+	} finally {
+		const closed = once(server, "close");
+		server.close();
+		await closed;
+	}
+}));
 
 await test("commands/status handle misconfiguration, headless setup/update, and unknown subcommands", async (t) => temporary(async (directory) => {
 	t.mock.method(globalThis, "fetch", async () => Response.json({ Browser: "external fixture" }));

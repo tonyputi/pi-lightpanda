@@ -271,6 +271,11 @@ await test("the DOM collector serializes without closures and only reads the pag
 	assert.equal(serialized([{ name: "name", selector: "h1" }], 20, 1000).fields[0].values[0], "Product Alpha");
 }));
 
+await test("registered extraction does not advertise unconditional read-only behavior", () => {
+	const tool = harness().tools.get("lightpanda_extract")!;
+	assert.notEqual(tool.annotations?.readOnlyHint, true);
+});
+
 await test("registered tool returns matching JSON/structuredContent, supports current page and keeps partial failure data", async () => withDom(async (nodes) => {
 	const savedConnect = puppeteer.connect;
 	const savedFetch = globalThis.fetch;
@@ -283,10 +288,17 @@ await test("registered tool returns matching JSON/structuredContent, supports cu
 	let currentUrl = "about:blank";
 	const page = {
 		isClosed: () => false, setDefaultTimeout: () => {},
-		goto: async () => { navigations++; currentUrl = "https://fixture.test/final?lang=it"; },
+		goto: async (url: string) => {
+			navigations++;
+			if (url === "https://fixture.test/fail") throw new Error("fixture navigation failed");
+			currentUrl = "https://fixture.test/final?lang=it";
+		},
 		url: () => currentUrl, waitForFunction: async () => {},
 		waitForSelector: async (selector: string) => { waitedFor = selector; },
+		$$eval: async (selector: string) => selector === "a" ? 1 : 0,
+		hover: async () => {},
 		evaluate: async (fn: (...args: never[]) => unknown, ...args: unknown[]) => {
+			if (fn !== collectExtraction) return { refs: [{ ref: "e1", selector: "a" }], text: "" };
 			collectionBudget = args[2] as number;
 			return fn(...args as never[]);
 		},
@@ -310,8 +322,12 @@ await test("registered tool returns matching JSON/structuredContent, supports cu
 		assert.deepEqual(JSON.parse(result.content[0].text!), result.structuredContent);
 		assert.ok(Check(ExtractionOutputSchema, result.structuredContent));
 		assert.equal(result.structuredContent.source.url, "https://fixture.test/final?lang=it");
+		await pi.call("snapshot");
 		await tool.execute("current", { fields });
-		assert.equal(navigations, 1, "omitting URL does not navigate or discard the current page");
+		assert.equal(navigations, 1, "omitting URL does not navigate");
+		const act = pi.tools.get("lightpanda_act")!;
+		const hover = { action: "hover", target: "e1" };
+		assert.match(await pi.call("act", hover), /ok: hover e1/, "omitting URL preserves existing refs");
 		const missing = await tool.execute("missing", { fields: [{ name: "missing", selector: ".absent", required: true }] });
 		assert.equal(missing.isError, true);
 		assert.equal(missing.structuredContent?.fields[0].status, "missing");
@@ -336,6 +352,13 @@ await test("registered tool returns matching JSON/structuredContent, supports cu
 		const tooSmall = await tool.execute("metadata-budget", { fields: budgetFields, maxBytes: 256 });
 		assert.equal(tooSmall.isError, true);
 		assert.match(tooSmall.content[0].text!, /metadata exceeds the output budget/);
+		await pi.call("snapshot");
+		const failed = await tool.execute("failed-navigation", { url: "https://fixture.test/fail", fields });
+		assert.equal(failed.isError, true);
+		assert.match(failed.content[0].text!, /fixture navigation failed/);
+		const stale = await act.execute("invalidated", hover);
+		assert.equal(stale.isError, true);
+		assert.match(stale.content[0].text!, /stale reference/);
 	} finally {
 		if (savedCeiling === undefined) delete process.env.PI_LIGHTPANDA_MAX_BYTES;
 		else process.env.PI_LIGHTPANDA_MAX_BYTES = savedCeiling;
