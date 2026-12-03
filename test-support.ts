@@ -71,6 +71,7 @@ interface Tool {
 	parameters: TSchema;
 	outputSchema?: TSchema;
 	executionMode?: string;
+	annotations?: { readOnlyHint?: boolean };
 	execute(id: string, params: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback<unknown>, ctx?: Pick<ExtensionToolContext, "cwd">): Promise<ToolResult>;
 }
 type Context = { hasUI: boolean; ui: WizardUI };
