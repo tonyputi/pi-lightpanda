@@ -35,6 +35,7 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 	const calls: string[] = [];
 	let contexts = 0;
 	let closed = 0;
+	const field = { focus: () => {}, value: "prefilled", dispatchEvent: (event: Event) => calls.push(event.type) };
 	t.mock.method(globalThis, "fetch", async () => Response.json({ Browser: "external fixture" }));
 	t.mock.method(puppeteer, "connect", async () => ({
 		createBrowserContext: async () => {
@@ -56,12 +57,14 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 					return expression === "object" ? { value: 42 } : "observed value";
 				},
 				$$eval: async () => 1,
-				$eval: async (_selector: string, fn: (el: unknown, value: string) => void, value: string) => fn({
-					focus: () => {}, value: "", dispatchEvent: (event: Event) => calls.push(event.type),
-				}, value),
+				$eval: async (_selector: string, fn: (el: unknown, value: string) => void, value: string) => fn(field, value),
 				click: async (selector: string) => { calls.push(`click ${selector}`); }, hover: async () => { calls.push("hover"); },
-				type: async () => { calls.push("type"); }, select: async () => { calls.push("select"); },
-				focus: async () => { calls.push("focus"); }, keyboard: { press: async () => { calls.push("press"); } },
+				type: async (_selector: string, value: string) => {
+					calls.push(`type:${value}`);
+					if (value === "fail") throw new Error("fixture action failure");
+				},
+				select: async (_selector: string, value: string) => { calls.push(`select:${value}`); },
+				focus: async () => { calls.push("focus"); }, keyboard: { press: async (key: string) => { calls.push(`press:${key}`); } },
 			};
 			return { newPage: async () => page, close: async () => { gone = true; closed++; } };
 		},
@@ -69,7 +72,19 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 	}));
 	const first = harness();
 	const second = harness();
+	const act = first.tools.get("lightpanda_act")!;
+	const rejectMissingValues = async (target: string) => {
+		for (const action of ["fill", "type", "select"]) {
+			const result = await act.execute("missing-value", { action, target });
+			assert.equal(result.isError, true, `${action} must reject a missing value`);
+			assert.match(result.content[0].text!, new RegExp(`${action}.*string.*value`));
+		}
+		assert.equal(field.value, "prefilled");
+		assert.deepEqual(calls, [], "rejected actions must not touch the field or dispatch events");
+	};
 	try {
+		await rejectMissingValues("#field");
+		assert.equal(contexts, 0, "missing values must be rejected before opening a page");
 		await first.call("navigate", { url: "https://fixture.test/" });
 		await second.call("navigate", { url: "https://fixture.test/" });
 		assert.equal(contexts, 2, "each extension owns a separate context/page");
@@ -78,14 +93,34 @@ await test("browser tools cover all actions, stale refs, failures and isolated i
 		const oldRef = snapshot.match(/^\[(e\d+)\] button "Cancel"/m)?.[1];
 		const newRef = (await first.call("snapshot")).match(/^\[(e\d+)\] button "Confirm"/m)?.[1];
 		assert.ok(oldRef && newRef);
-		const act = first.tools.get("lightpanda_act")!;
 		const stale = await act.execute("stale snapshot", { action: "click", target: oldRef });
 		assert.deepEqual([stale.isError, calls], [true, []], "a ref from the replaced snapshot must fail without clicking");
 		await first.call("act", { action: "click", target: newRef });
-		assert.deepEqual(calls, ["click #confirm"]);
+		assert.deepEqual(calls.splice(0), ["click #confirm"]);
 		assert.equal((await act.execute("stale after action", { action: "click", target: newRef })).isError, true);
-		for (const action of ["hover", "type", "fill", "select", "press"]) await first.call("act", { action, target: "#field", value: "value" });
-		assert.deepEqual(calls, ["click #confirm", "hover", "type", "input", "change", "select", "focus", "press"]);
+		const latestRef = async () => {
+			const ref = (await first.call("snapshot")).match(/^\[(e\d+)\] button "Confirm"/m)?.[1];
+			assert.ok(ref);
+			return ref;
+		};
+		const fillRef = await latestRef();
+		await rejectMissingValues(fillRef);
+		await first.call("act", { action: "fill", target: fillRef, value: "" });
+		assert.equal(field.value, "");
+		assert.deepEqual(calls.splice(0), ["input", "change"]);
+
+		for (const action of ["type", "fill", "select"]) await first.call("act", { action, target: "#field", value: "value" });
+		assert.equal(field.value, "value");
+		await first.call("act", { action: "select", target: "#field", value: "" });
+		for (const action of ["hover", "press"]) await first.call("act", { action, target: "#field" });
+		assert.deepEqual(calls.splice(0), ["type:value", "input", "change", "select:value", "select:", "hover", "focus", "press:Enter"]);
+
+		const failureRef = await latestRef();
+		const failure = await act.execute("failure", { action: "type", target: failureRef, value: "fail" });
+		assert.equal(failure.isError, true);
+		assert.match(failure.content[0].text!, /fixture action failure/);
+		assert.equal((await act.execute("stale-after-failure", { action: "click", target: failureRef })).isError, true);
+		assert.deepEqual(calls, ["type:fail"]);
 		assert.equal(await first.call("eval", { expression: "object" }), '{"value":42}');
 		assert.equal((await first.tools.get("lightpanda_eval")!.execute("long", { expression: "x".repeat(4001) })).isError, true);
 		assert.equal((await first.tools.get("lightpanda_act")!.execute("empty", { action: "click", target: " " })).isError, true);
