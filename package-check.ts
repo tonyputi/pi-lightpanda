@@ -7,7 +7,13 @@ import { promisify } from "node:util";
 
 await test("npm package contains the extension and linked documentation, but no tests or development files", async () => {
 	const { stdout } = await promisify(execFile)("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: import.meta.dirname });
-	const [artifact] = JSON.parse(stdout) as Array<{ files: Array<{ path: string }> }>;
+	type Artifact = { files: Array<{ path: string }> };
+	const packed = JSON.parse(stdout) as Artifact[] | Record<string, Artifact>;
+	// npm 11 returns a list; npm 12 keys the artifacts by package name.
+	const artifacts = Array.isArray(packed) ? packed : Object.values(packed);
+	assert.equal(artifacts.length, 1, "npm pack must report exactly one artifact");
+	const [artifact] = artifacts;
+	assert.ok(Array.isArray(artifact?.files), "npm pack must report the artifact's files");
 	const files = new Set(artifact.files.map((file) => file.path));
 	const manifest = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8")) as { pi: { extensions: string[] } };
 	for (const entry of manifest.pi.extensions) assert.ok(files.has(entry.replace(/^\.\//, "")), `extension entrypoint ${entry} is included`);
