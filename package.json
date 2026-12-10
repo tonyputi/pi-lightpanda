@@ -65,6 +65,6 @@
     ]
   },
   "dependencies": {
-    "puppeteer-core": "^25.0.0"
+    "puppeteer-core": "^26.0.0"
   }
 }
