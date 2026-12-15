@@ -48,10 +48,10 @@
   "scripts": {
     "check": "npm run typecheck && npm test && npm run test:package",
     "typecheck": "tsc --noEmit",
-    "test": "node --test *.test.ts",
-    "test:coverage": "node --experimental-test-coverage --test --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=85 --test-coverage-include=index.ts --test-coverage-include=browser.ts --test-coverage-include=setup.ts --test-coverage-include=extract.ts *.test.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:coverage": "node --experimental-test-coverage --test --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=85 --test-coverage-include=index.ts --test-coverage-include=browser.ts --test-coverage-include=setup.ts --test-coverage-include=extract.ts tests/*.test.ts",
     "test:package": "node --test package-check.ts",
-    "test:smoke": "node smoke.ts"
+    "test:smoke": "node tests/smoke.ts"
   },
   "release": {
     "branches": [

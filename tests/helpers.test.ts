@@ -1,9 +1,9 @@
 /** Fast behavioural checks for configuration, output and binary selection. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { _internals } from "./index.ts";
-import { endpointUrl } from "./browser.ts";
-import { assetName, defaultBinPath, downloadUrl, formatDownloadProgress, installTarget, resolveBin } from "./setup.ts";
+import { _internals } from "../index.ts";
+import { endpointUrl } from "../browser.ts";
+import { assetName, defaultBinPath, downloadUrl, formatDownloadProgress, installTarget, resolveBin } from "../setup.ts";
 
 const { readConfig, parseSubcommand, truncateText, isHttpUrl, formatSnapshot, TRUNC_MARKER } = _internals;
 

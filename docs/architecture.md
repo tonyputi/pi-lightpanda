@@ -84,7 +84,7 @@ attributes are not interpreted as absolute URLs, numbers or facts.
 ## Tests: few fixtures, distinct behavioural contracts
 
 All offline tests use `node:test`, strict assertions and the single registration
-harness in `test-support.ts`. Artifact verification runs separately so the npm
+harness in `tests/test-support.ts`. Artifact verification runs separately so the npm
 pack subprocess does not slow every unit/coverage run; `npm run check` includes
 both. No browser downloads, external sites or nested LLM
 calls are needed. Mocks sit at process/HTTP/CDP boundaries; the registered tool
@@ -92,13 +92,13 @@ implementations themselves execute unchanged.
 
 | Suite | Contract |
 |---|---|
-| `helpers.test.ts` | Configuration boundaries, binary/platform selection, UTF-8 text and snapshot formatting |
-| `setup.test.ts` | Streaming progress, successful updates, confirmation and malformed release metadata |
-| `reliability.test.ts` | Download/install recovery, process lifecycle, refs, cancellation and external resource preservation |
-| `extraction.test.ts` | Schema/provenance, observed values, missing/required fields, both budget stages and cancellation at each wait |
-| `browser-contract.test.ts` | Real fake executables, all action paths, tool errors, commands and cross-instance isolation |
+| `tests/helpers.test.ts` | Configuration boundaries, binary/platform selection, UTF-8 text and snapshot formatting |
+| `tests/setup.test.ts` | Streaming progress, successful updates, confirmation and malformed release metadata |
+| `tests/reliability.test.ts` | Download/install recovery, process lifecycle, refs, cancellation and external resource preservation |
+| `tests/extraction.test.ts` | Schema/provenance, observed values, missing/required fields, both budget stages and cancellation at each wait |
+| `tests/browser-contract.test.ts` | Real fake executables, all action paths, tool errors, commands and cross-instance isolation |
 | `package-check.ts` (`test:package`) | Published entrypoints/imports/docs present; development files excluded |
-| `smoke.ts` | Opt-in real Lightpanda integration using ephemeral loopback servers and versioned page fixtures |
+| `tests/smoke.ts` | Opt-in real Lightpanda integration using ephemeral loopback servers and versioned page fixtures |
 
 Prefer adding a row to an existing boundary/case table over duplicating fixture
 setup. Do not remove distinct failure cases just to lower the test count. Avoid

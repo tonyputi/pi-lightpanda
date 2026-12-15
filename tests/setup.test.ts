@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import * as setup from "./setup.ts";
+import * as setup from "../setup.ts";
 import { asset, assetFetcher, binaryBytes, digest, fakeUi, metadata, temporary } from "./test-support.ts";
 
 await test("streamed downloads report progress, persist bytes and return the observed digest", async () => temporary(async (directory) => {

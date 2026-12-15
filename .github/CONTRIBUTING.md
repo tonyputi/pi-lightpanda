@@ -29,7 +29,7 @@ The smoke test does not install/update binaries or visit external sites. It also
 compares default Markdown, 4 KB Markdown and three required extracted fields on
 the same local page. It prints returned UTF-8 byte counts (including truncation
 markers and JSON metadata) and checks that the requested values remain present.
-The fixture and assertions live in `smoke.ts`; exact sizes can vary with the
+The fixture and assertions live in `tests/smoke.ts`; exact sizes can vary with the
 Lightpanda version and are not token or performance benchmarks.
 
 Requires Node 22.19+; CI also checks Node 24 and macOS. No build step: Pi loads
@@ -45,7 +45,7 @@ and runs smoke tests. Do not make ordinary PR checks depend on a moving nightly.
 ## Pull requests
 
 - Small diffs. If a change needs a wall of prose to explain, split it.
-- Reuse `test-support.ts` for registration/process/HTTP fixtures. Put assertions
+- Reuse `tests/test-support.ts` for registration/process/HTTP fixtures. Put assertions
   in the suite for the relevant behavioural contract (see the architecture
   guide), preferably as table-driven boundary cases. Avoid source-keyword,
   function-arity and redundant command-builder tests. Preserve distinct failure
