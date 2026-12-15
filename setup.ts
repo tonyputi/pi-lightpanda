@@ -193,7 +193,7 @@ export interface LatestAssetInfo {
 export type UpdateCheckResult =
 	| { status: "missing" }
 	| { status: "current"; binaryPath: string; updatedAt: string }
-	| { status: "update"; binaryPath: string; target: string; updatedAt: string; sha256: string };
+	| { status: "update"; binaryPath: string; target: string; asset: string; updatedAt: string; sha256: string };
 
 export async function fetchLatestAssetInfo(asset: string, fetcher: typeof fetch = fetch, parentSignal?: AbortSignal): Promise<LatestAssetInfo> {
 	const timeout = AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS);
@@ -233,7 +233,7 @@ export async function checkForUpdate(opts: WizardOptions = {}): Promise<UpdateCh
 		fetchLatestAssetInfo(asset, opts.fetcher, opts.signal),
 	]);
 	if (localDigest === latest.sha256) return { status: "current", binaryPath, updatedAt: latest.updatedAt };
-	return { status: "update", binaryPath, target: installTarget(opts.env), ...latest };
+	return { status: "update", binaryPath, target: installTarget(opts.env), asset, ...latest };
 }
 
 /** Both setup and update keep the previous file intact until all checks succeed. */
@@ -274,9 +274,8 @@ export async function runUpdateWizard(
 		return null;
 	}
 	opts.signal?.throwIfAborted();
-	const asset = assetName(opts.platform ?? osPlatform(), opts.arch ?? osArch())!;
-	ui.notify(`lightpanda: downloading update ${asset} …`, "info");
-	const version = await installVerifiedBinary(ui, asset, result.target, result.sha256, "pi-lightpanda-update", opts);
+	ui.notify(`lightpanda: downloading update ${result.asset} …`, "info");
+	const version = await installVerifiedBinary(ui, result.asset, result.target, result.sha256, "pi-lightpanda-update", opts);
 	return { status: "updated", target: result.target, version };
 }
 

@@ -28,15 +28,30 @@ await test("update metadata compares digests, asks before replacement, and verif
 	assert.equal((await setup.runUpdateWizard(current.ui, opts))?.status, "current");
 	assert.deepEqual(current.prompts, []);
 	const newBytes = binaryBytes("echo updated-fixture");
-	const updateOpts = { ...opts, fetcher: assetFetcher(newBytes) };
+	const requests: string[] = [];
+	const fetchUpdate = assetFetcher(newBytes);
+	const updateOpts = { ...opts, fetcher: (async (input, init) => {
+		requests.push(String(input));
+		return fetchUpdate(input, init);
+	}) satisfies typeof fetch };
+	assert.deepEqual(await setup.checkForUpdate(updateOpts), {
+		status: "update", binaryPath: path, target: path, asset, sha256: digest(newBytes), updatedAt: "2026-10-14T00:00:00Z",
+	});
+	requests.length = 0;
 	const declined = fakeUi(false);
 	assert.equal(await setup.runUpdateWizard(declined.ui, updateOpts), null);
 	assert.equal(declined.prompts.length, 1);
+	assert.deepEqual(requests, ["https://api.github.com/repos/lightpanda-io/browser/releases/tags/nightly"]);
 	assert.deepEqual(readFileSync(path), bytes);
+	requests.length = 0;
 	const accepted = fakeUi();
 	const result = await setup.runUpdateWizard(accepted.ui, updateOpts);
 	assert.ok(result?.status === "updated");
 	assert.equal(result.version, "updated-fixture");
+	assert.deepEqual(requests, [
+		"https://api.github.com/repos/lightpanda-io/browser/releases/tags/nightly",
+		"https://github.com/lightpanda-io/browser/releases/download/nightly/lightpanda-x86_64-linux",
+	]);
 	assert.equal(await setup.sha256File(path), digest(newBytes));
 	assert.equal(accepted.statuses.at(-1), undefined);
 }));
