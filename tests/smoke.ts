@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { findInstalledBinary } from "./setup.ts";
+import { findInstalledBinary } from "../setup.ts";
 import { harness } from "./test-support.ts";
-import type { ExtractionOutput } from "./extract.ts";
+import type { ExtractionOutput } from "../extract.ts";
 
 async function listen(server: Server): Promise<number> {
 	await new Promise<void>((resolve, reject) => {

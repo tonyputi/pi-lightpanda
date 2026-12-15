@@ -7,7 +7,7 @@ import { harness, type ToolResult } from "./test-support.ts";
 import {
 	collectExtraction, effectiveMaxBytes, extractionFailed, ExtractionOutputSchema, prepareExtraction,
 	validateExtractionParams, type ExtractionParams, type ExtractionOutput,
-} from "./extract.ts";
+} from "../extract.ts";
 
 class ElementFixture {
 	tagName = "SPAN";

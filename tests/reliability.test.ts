@@ -6,9 +6,9 @@ import test from "node:test";
 import { Check } from "typebox/value";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
-import { _internals as browser } from "./index.ts";
-import { createBrowserSession } from "./browser.ts";
-import * as setup from "./setup.ts";
+import { _internals as browser } from "../index.ts";
+import { createBrowserSession } from "../browser.ts";
+import * as setup from "../setup.ts";
 import { assetFetcher, binaryBytes, digest, fakeUi, harness, metadata, nodeBinary, temporary, withEnv } from "./test-support.ts";
 
 await test("Node fixtures support executable and temporary paths containing spaces", async () => temporary(async (directory) => {

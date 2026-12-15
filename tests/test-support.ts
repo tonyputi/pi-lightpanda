@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
 import type { AgentToolUpdateCallback, ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import extension from "./index.ts";
-import type { ExtractionOutput } from "./extract.ts";
-import type { WizardUI } from "./setup.ts";
+import extension from "../index.ts";
+import type { ExtractionOutput } from "../extract.ts";
+import type { WizardUI } from "../setup.ts";
 
 export const asset = "lightpanda-x86_64-linux";
 export const digest = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
