@@ -385,6 +385,31 @@ await test("shared-page tools run sequentially and invalid/stale inputs are mark
 	}
 });
 
+await test("failed page startup disposes partial CDP resources without publishing a session", async (t) => {
+	const session = createBrowserSession();
+	const cleanup: string[] = [];
+	t.mock.method(globalThis, "fetch", async () => Response.json({ Browser: "external-fixture" }));
+	t.mock.method(puppeteer, "connect", async () => ({
+		createBrowserContext: async () => ({
+			newPage: async () => {
+				assert.equal(session.isPageAlive(), false);
+				assert.equal(session.pageUrl(), undefined);
+				throw new Error("fixture page creation failure");
+			},
+			close: async () => { cleanup.push("close context"); },
+		}),
+		disconnect: async () => { cleanup.push("disconnect browser"); },
+	}));
+	assert.deepEqual(await session.ensurePage({ host: "127.0.0.1", port: 9222, timeoutMs: 1000 }), {
+		error: "could not open a Lightpanda page: fixture page creation failure",
+	});
+	assert.deepEqual(cleanup, ["close context", "disconnect browser"]);
+	assert.equal(session.isPageAlive(), false);
+	assert.equal(session.pageUrl(), undefined);
+	await session.closePage();
+	assert.deepEqual(cleanup, ["close context", "disconnect browser"], "failed startup left nothing to close");
+});
+
 await test("disconnect disposes only the owned context, even if context cleanup fails", async () => {
 	const savedConnect = puppeteer.connect;
 	const savedFetch = globalThis.fetch;
