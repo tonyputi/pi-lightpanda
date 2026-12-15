@@ -140,23 +140,19 @@ export function createBrowserSession() {
 
 	// --- persistent page via puppeteer-core (Lightpanda's documented CDP path) ---
 
-	let browser: Browser | null = null;
-	let context: BrowserContext | null = null;
-	let page: Page | null = null;
+	let activeSession: { browser: Browser; context: BrowserContext; page: Page } | null = null;
 
 	async function closePage(): Promise<void> {
-		const connection = browser;
-		const ownedContext = context;
-		browser = null;
-		context = null;
-		page = null;
-		try { await ownedContext?.close(); }
+		const closing = activeSession;
+		activeSession = null;
+		try { await closing?.context.close(); }
 		catch { /* already gone */ }
-		finally { await connection?.disconnect().catch(() => {}); }
+		finally { await closing?.browser.disconnect().catch(() => {}); }
 	}
 
-	function isPageAlive(): boolean {
-		return !!page && !page.isClosed();
+	function livePage(): Page | undefined {
+		const page = activeSession?.page;
+		return page && !page.isClosed() ? page : undefined;
 	}
 
 	/** One browser context + one page per session, shared by all tools. */
@@ -164,7 +160,8 @@ export function createBrowserSession() {
 		const srv = await ensureServer(config, signal);
 		if ("error" in srv) return srv;
 		if (signal?.aborted) return { error: "browser operation cancelled" };
-		if (isPageAlive()) return { page: page! };
+		const page = livePage();
+		if (page) return { page };
 		await closePage();
 		// Do not publish half-open resources: a late connection must not resurrect
 		// a shut-down session or clean up a newer session's browser by accident.
@@ -179,9 +176,7 @@ export function createBrowserSession() {
 			const openedPage = await openedContext.newPage();
 			signal?.throwIfAborted();
 			openedPage.setDefaultTimeout(config.timeoutMs);
-			browser = openedBrowser;
-			context = openedContext;
-			page = openedPage;
+			activeSession = { browser: openedBrowser, context: openedContext, page: openedPage };
 			return { page: openedPage };
 		} catch (err) {
 			await openedContext?.close().catch(() => {});
@@ -191,9 +186,10 @@ export function createBrowserSession() {
 	}
 
 	return {
-		ensureServer, stopManagedServer, ensurePage, closePage, isPageAlive,
+		ensureServer, stopManagedServer, ensurePage, closePage,
+		isPageAlive: () => !!livePage(),
 		get managed() { return serverChild !== null; },
-		pageUrl: () => isPageAlive() ? page!.url() : undefined,
+		pageUrl: () => livePage()?.url(),
 	};
 }
 
