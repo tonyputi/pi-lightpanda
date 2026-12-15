@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="pi-lightpanda mascot" width="280" />
+</p>
+
 # pi-lightpanda
 
 A [Pi](https://pi.dev) extension that gives the agent a **lightweight headless
