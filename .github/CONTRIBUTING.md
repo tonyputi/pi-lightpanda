@@ -81,7 +81,7 @@ provided by the workflow.
 Before merging the caller, verify that native auto-merge and squash are enabled,
 required checks and human CODEOWNER review are enforced with stale approvals
 dismissed, and the App has no bypass. The caller needs the Actions variable
-`GH_APP_ID` and secret `GH_APP_PRIVATE_KEY`, with the App installed on this repository
+`GH_APP_CLIENT_ID` and secret `GH_APP_PRIVATE_KEY`, with the App installed on this repository
 and granted Contents and Pull requests write permissions. Repository settings are
 managed separately through Terraform.
 
