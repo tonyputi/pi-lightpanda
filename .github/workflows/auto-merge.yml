@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   auto-merge:
-    uses: tonyputi/.github/.github/workflows/auto-merge.yml@4de0dc038d5036a94095915cfde80b77865a6ee3
+    uses: tonyputi/.github/.github/workflows/auto-merge.yml@2b23cecc6b016a318b55db028d72f468ddc330e3
     with:
       github_app_client_id: ${{ vars.GH_APP_CLIENT_ID }}
     secrets:
